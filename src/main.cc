@@ -92,6 +92,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
 
+    g.pm_thread = CreateThread(NULL, 0, PM::thread, (void*)&g, 0, &g.pm_thread_id);
+    if(!g.pm_thread) {
+        ERR("Failed to initialize packet mapping thread");
+        return 1;
+    }
+
     TRACE("%s", "Threads Initialized");
     MSG msg;
     while (GetMessage(&msg, NULL, 0, 0)) {
@@ -265,7 +271,9 @@ void post_ts_message(Global& g, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 void post_pm_message(Global& g, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if(g.pm_thread_id == 0 ) {
+    /* the pm thread asks for a filter rebuild itself once it is ready,
+     * so anything posted before then is safe to drop */
+    if(g.pm_thread_id == 0 || !g.pm_thread_ready) {
         return;
     }
     PostThreadMessage(g.pm_thread_id, msg, wParam, lParam);
@@ -307,6 +315,9 @@ LRESULT CALLBACK handle_custom_messages(Global& g, UINT msg, WPARAM wParam, LPAR
             post_ts_message(g, WM_TM_REFRESH, 0, 0);
             return 0;
         case WM_TM_PM_THREAD_READY:
+            g.pm_thread_ready = true;
+            /* pick up any routes that were mapped before the thread was ready */
+            post_pm_message(g, WM_TM_RECALC_FILTERS, 0, 0);
             return 0;
         case WM_TM_DISABLE_ALL_MAPS:
             /* TODO: */

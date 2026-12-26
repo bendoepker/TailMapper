@@ -646,6 +646,7 @@ void __print(const char* s, ...) {
 }
 
 void RouteMap::add_route(Route& r) {
+    SRWExclusiveGuard lock(this->_lock);
     if(!(r.local_ip.flags & IP_FORMAT_IPV4) || !(r.remote_ip.flags & IP_FORMAT_IPV6))
         return;
     auto lsid = sIP(r.local_ip);
@@ -658,6 +659,7 @@ void RouteMap::add_route(Route& r) {
 }
 
 void RouteMap::remove_route(Route& r) {
+    SRWExclusiveGuard lock(this->_lock);
     /* the ip address is wrong, just ignore it */
     if(!(r.local_ip.flags & IP_FORMAT_IPV4) || !(r.remote_ip.flags & IP_FORMAT_IPV6))
         return;
@@ -666,12 +668,14 @@ void RouteMap::remove_route(Route& r) {
     for(auto i = 0; i < this->_routes.size(); i++) {
         if(this->_routes[i].remote_alias == lsip && this->_routes[i].remote_actual == rsip) {
             this->_routes.erase(this->_routes.begin() + i);
+            i--;    /* the next element shifted into this slot */
             PRINT("Removing route %s : %s", ip_to_str(r.local_ip).c_str(), ip_to_str(r.remote_ip).c_str());
         }
     }
 }
 
 bool RouteMap::route_in_map(Route& r) {
+    SRWSharedGuard lock(this->_lock);
     auto lsip = sIP(r.local_ip);
     auto rsip = sIP(r.remote_ip);
     for(auto& v : this->_routes) {
@@ -683,6 +687,7 @@ bool RouteMap::route_in_map(Route& r) {
 }
 
 string RouteMap::get_inbound_filter() {
+    SRWSharedGuard lock(this->_lock);
     /* Get filter for inbound requests (IPv6 addrs that should be converted to IPv4) */
     /*
      *  (remoteAddr >= [min_ip] and remoteAddr <= [max_ip])
@@ -691,7 +696,7 @@ string RouteMap::get_inbound_filter() {
     for(auto &route : this->_routes) {
         rules.push_back("(remoteAddr >= "
                 + route.remote_actual.min_ip()
-                + " and remoteAddr <="
+                + " and remoteAddr <= "
                 + route.remote_actual.max_ip()
                 + ")");
     }
@@ -699,6 +704,7 @@ string RouteMap::get_inbound_filter() {
 }
 
 string RouteMap::get_outbound_filter() {
+    SRWSharedGuard lock(this->_lock);
     /* Get filter for outbound requests (IPv4 addrs that should be converted to IPv6) */
     /*
      *  (remoteAddr >= [min_ip] and remoteAddr <= [max_ip])
@@ -707,71 +713,57 @@ string RouteMap::get_outbound_filter() {
     for(auto &route : this->_routes) {
         rules.push_back("(remoteAddr >= "
                 + route.remote_alias.min_ip()
-                + " and remoteAddr <="
+                + " and remoteAddr <= "
                 + route.remote_alias.max_ip()
                 + ")");
     }
     return join_strs(" or ", rules);
 }
 
-Common::IPAddr RouteMap::get_inbound_mapping(u8 *addr) {
-    /* inbound addresses not being ipv6 is a hard error, it can just crash */
-    return {.version = 4, .addr = {addr[12], addr[13], addr[14], addr[15]}};
-}
-
-Common::IPAddr RouteMap::get_outbound_mapping(u8 *addr) {
-    Common::IPAddr out = {};
+bool RouteMap::map_outbound(u32 dst4, u32 src4, u32 ifidx, u32 subifidx, u8 *dst6) {
+    /*
+     *  Shared lock is enough: the GUI thread only reads remote_alias/remote_actual,
+     *  local_alias/local_if* are only read and written from the packet mapping thread
+     */
+    SRWSharedGuard lock(this->_lock);
     for(auto& r : this->_routes) {
-        if(r.remote_alias.match(addr, 4)) {
-            /*
-             *  A match is found, map in the correct parts of the addresses as such:
-             *
-             *  xx:xx:xx:xx:yy:yy:zz:zz
-             *
-             *  xx:xx:xx:xx -> static prefix set by tailscale
-             *  yy:yy -> 0:site_id set by tailscale
-             *  zz:zz -> ipv4 addr inset in ipv6 addr
-             */
-            /* Copy the first half quick fast style */
-            ((u64*)out.addr)[0] = ((u64*)r.remote_actual.addr)[0];
+        if(!r.remote_alias.match((u8*)&dst4, 4))
+            continue;
+        /*
+         *  xx:xx:xx:xx:yy:yy:zz:zz
+         *
+         *  xx:xx:xx:xx -> static prefix set by tailscale
+         *  yy:yy -> 0:site_id set by tailscale
+         *  zz:zz -> ipv4 addr inset in ipv6 addr
+         */
+        ((u64*)dst6)[0] = ((u64*)r.remote_actual.addr)[0];
+        ((u32*)dst6)[2] = ((u32*)r.remote_actual.addr)[2];
+        ((u32*)dst6)[3] = dst4;
 
-            /* Copy the third quarter quickish fastish style */
-            ((u32*)out.addr)[2] = ((u32*)r.remote_actual.addr)[2];
-
-            /* repeat for the addr map */
-            ((u32*)out.addr)[3] = ((u32*)addr)[0];
-            out.version = 6;
-            break;
+        /* only write when something changed, this is the hot path */
+        if(r.local_alias.version != 4 || *(u32*)r.local_alias.addr != src4
+                || r.local_ifidx != ifidx || r.local_subifidx != subifidx) {
+            *(u32*)r.local_alias.addr = src4;
+            r.local_alias.version = 4;
+            r.local_ifidx = ifidx;
+            r.local_subifidx = subifidx;
         }
+        return true;
     }
-    return out;
+    return false;
 }
 
-Common::IPAddr RouteMap::get_local_alias(u8 *remote_actual, u8 *remote_alias) {
-    if(remote_actual) {
-    } else if(remote_alias) {
+bool RouteMap::map_inbound(const u8 *src6, u32 *dst4, u32 *ifidx, u32 *subifidx) {
+    SRWSharedGuard lock(this->_lock);
+    for(auto& r : this->_routes) {
+        if(!r.remote_actual.match((u8*)src6, 6))
+            continue;
+        if(r.local_alias.version != 4)
+            return false;
+        *dst4 = *(u32*)r.local_alias.addr;
+        *ifidx = r.local_ifidx;
+        *subifidx = r.local_subifidx;
+        return true;
     }
-    return {};
-}
-
-void RouteMap::set_local_addrs(u8 *remote_actual, u8 *remote_alias,
-                                        u8 *ipv4, u8 *ipv6) {
-    auto idx = -1;
-    if(remote_actual) {
-        for(auto i = 0; i < this->_routes.size(); i++) {
-            if(this->_routes[i].remote_actual.match(remote_actual, 6)) {
-                idx = i;
-                break;
-            }
-        }
-    } else if(remote_alias) {
-        for(auto i = 0; i < this->_routes.size(); i++) {
-            if(this->_routes[i].remote_alias.match(remote_alias, 4)) {
-                idx = i;
-                break;
-            }
-        }
-    }
-    if(idx == -1)
-        return;
+    return false;
 }

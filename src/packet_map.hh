@@ -8,6 +8,11 @@
 #define PACKET_BUFFER_SZ 0x1fffe
 #define MAX_PACKET_SIZE 0xffff
 
+/* Tailscale's interface MTU, translated packets have to fit in it */
+#define TS_MTU 1280
+/* largest TCP segment that fits once translated: MTU - IPv6 header - TCP header */
+#define TS_MAX_MSS (TS_MTU - 40 - 20)
+
 using std::pair;
 
 namespace PM {

@@ -87,7 +87,7 @@ void __print(const char* s, ...);
 # endif //TM_TRACE
 #else 
 # define LOG(fmt, ...)
-# define ERROR(fmt, ...)
+# define ERR(fmt, ...)
 # define PRINT(fmt, ...)
 # define TRACE(fmt, ...)
 #endif
@@ -335,7 +335,7 @@ public:
         if(this->version == 4) {
             return std::format("{}.{}.{}.{}", out[0], out[1], out[2], out[3]);
         } else {
-            return std::format("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}"
+            return std::format("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:"
                                "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
                         out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7],
                         out[8], out[9], out[10], out[11], out[12], out[13], out[14], out[15]
@@ -352,7 +352,7 @@ public:
         if(this->version == 4) {
             return std::format("{}.{}.{}.{}", out[0], out[1], out[2], out[3]);
         } else {
-            return std::format("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}"
+            return std::format("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:"
                                "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
                         out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7],
                         out[8], out[9], out[10], out[11], out[12], out[13], out[14], out[15]
@@ -385,7 +385,7 @@ public:
         if(this->version == 4) {
             return std::format("IPV{} {}.{}.{}.{}", this->version, out[0], out[1], out[2], out[3]);
         } else {
-            return std::format("IPV{} {:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}"
+            return std::format("IPV{} {:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:"
                                "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}", this->version,
                         out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7],
                         out[8], out[9], out[10], out[11], out[12], out[13], out[14], out[15]
@@ -399,10 +399,10 @@ public:
         return this->_match(bytes, this->addr, this->mask);
     }
 
-    u32 version;
-    u8 addr[16];
-    u8 mask[16];
-    bool (*_match)(u8 *tb, u8 *rb, u8 *filter);
+    u32 version = 0;
+    u8 addr[16] = {};
+    u8 mask[16] = {};
+    bool (*_match)(u8 *tb, u8 *rb, u8 *filter) = nullptr;
 };
 
 /* This is really annoying, but once again windows has poluted
@@ -459,8 +459,43 @@ typedef struct _SingleRouteMap {
     sIP remote_actual;  /* the actual ip that the user is connecting to */
     sIP local_alias;    /* the ip that the user thinks they are sending from */
     sIP local_actual;   /* the actual ip that is sent as the src for outbound packets */
+
+    /*
+     *  Interface windows picked for the remote alias, this is the interface that
+     *  owns local_alias, inbound packets must be injected on it or the strong host
+     *  model drops them. local_alias / local_if* are only ever touched by the
+     *  packet mapping thread, see RouteMap::map_outbound()
+     */
+    u32 local_ifidx = 0;
+    u32 local_subifidx = 0;
 } SingleRouteMap;
 
+/* RAII helpers for SRWLOCK, shared for readers, exclusive for writers */
+class SRWSharedGuard {
+public:
+    explicit SRWSharedGuard(SRWLOCK& l) : _l(&l) { AcquireSRWLockShared(_l); }
+    ~SRWSharedGuard() { ReleaseSRWLockShared(_l); }
+    SRWSharedGuard(const SRWSharedGuard&) = delete;
+    SRWSharedGuard& operator=(const SRWSharedGuard&) = delete;
+private:
+    SRWLOCK *_l;
+};
+
+class SRWExclusiveGuard {
+public:
+    explicit SRWExclusiveGuard(SRWLOCK& l) : _l(&l) { AcquireSRWLockExclusive(_l); }
+    ~SRWExclusiveGuard() { ReleaseSRWLockExclusive(_l); }
+    SRWExclusiveGuard(const SRWExclusiveGuard&) = delete;
+    SRWExclusiveGuard& operator=(const SRWExclusiveGuard&) = delete;
+private:
+    SRWLOCK *_l;
+};
+
+/*
+ *  RouteMap is written by the GUI thread (add/remove) and read by the GUI
+ *  thread (route_in_map) and the packet mapping thread (filters, mappings),
+ *  every public method takes _lock
+ */
 class RouteMap {
 public:
     RouteMap() = default;
@@ -470,15 +505,21 @@ public:
     string get_outbound_filter();
     string get_inbound_filter();
 
-    /* Get the IPv4 equivalent to an IPv6 addr */
-    Common::IPAddr get_inbound_mapping(u8 *addr);
+    /*
+     *  Packet mapping thread only.
+     *
+     *  Outbound: find the route for dst4 (raw network order), write the 4via6
+     *  destination straight into dst6 (the packet's IPv6 header) and remember the
+     *  local alias / interface windows used. Returns false if no route matches.
+     */
+    bool map_outbound(u32 dst4, u32 src4, u32 ifidx, u32 subifidx, u8 *dst6);
 
-    /* Get the IPv6 equivalent to an IPv4 addr */
-    Common::IPAddr get_outbound_mapping(u8 *addr);
-
-    Common::IPAddr get_local_alias(u8 *remote_actual, u8 *remote_alias);
-
-    void set_local_addrs(u8 *remote_actual, u8 *remote_alias, u8 *ipv4, u8 *ipv6);
+    /*
+     *  Inbound: find the route for src6 and return the local alias the reply goes
+     *  to and the interface to inject it on. Returns false if no route matches or
+     *  nothing has been sent on the route yet (so there is nowhere to deliver it).
+     */
+    bool map_inbound(const u8 *src6, u32 *dst4, u32 *ifidx, u32 *subifidx);
 
 private:
     /* .first == local IP && .second == remote IP */
@@ -486,6 +527,7 @@ private:
      *
      */
     vector<SingleRouteMap> _routes;
+    SRWLOCK _lock = SRWLOCK_INIT;
 };
 
 typedef struct _Peer {
@@ -610,6 +652,7 @@ typedef struct _Global {
     /* packet mapping worker thread */
     HANDLE pm_thread;
     DWORD pm_thread_id;
+    bool pm_thread_ready;   /* main thread only, set on WM_TM_PM_THREAD_READY */
 
     /* gui thread */
     atomic<bool> gui_active;

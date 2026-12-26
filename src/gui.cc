@@ -373,6 +373,7 @@ void draw_available_routes_table(Global *g) {
             ImGui::BeginDisabled(added);
                 if(ImGui::Button("Add to map")) {
                     g->rmap.add_route(v[i]);
+                    PostMessage(g->main_window, WM_TM_RECALC_FILTERS, 0, 0);
                 }
             ImGui::EndDisabled();
 
@@ -384,6 +385,7 @@ void draw_available_routes_table(Global *g) {
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, (ImVec4)ImColor(150, 0, 0));
                 if(ImGui::Button("Remove from map")) {
                     g->rmap.remove_route(v[i]);
+                    PostMessage(g->main_window, WM_TM_RECALC_FILTERS, 0, 0);
                 }
                 ImGui::PopStyleColor(3);
             ImGui::EndDisabled();
