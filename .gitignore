@@ -3,3 +3,8 @@
 **imgui.ini
 **reference_output.json
 **/CMakeFiles/**
+**/target/**
+**/__pycache__/**
+**/.venv/**
+**/.env
+**/uv.lock

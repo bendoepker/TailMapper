@@ -1,0 +1,11 @@
+[package]
+name = "tailmapper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+ipnet = { version = "2.12.3", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"

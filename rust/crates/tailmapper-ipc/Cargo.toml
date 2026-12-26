@@ -1,0 +1,20 @@
+[package]
+name = "tailmapper-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tailmapper-core = { version = "0.1.0", path = "../tailmapper-core" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["net", "io-util", "rt", "macros", "sync", "time"] }
+tracing = "0.1.45"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }

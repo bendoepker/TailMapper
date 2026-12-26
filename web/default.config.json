@@ -1,0 +1,35 @@
+{
+    // Database Connection Configuration
+    "db_connection": {
+        // The server hosting the database, can be a url, ip address, or domain name
+        "server": "localhost",
+        // The port to access the database on
+        "port": "5432",
+        // The name of the database
+        "database": "tailmapper",
+        // The user to connect to the database with
+        // It is recommended to set the owner of the database to this user,
+        // ideally this should be a dedicated user for this database
+        // NOTE: This should be omitted from the config and supplied through the
+        //       DB_USERNAME environment variable in production deployments
+        "username": "tailmapper",
+        // The password for the database user
+        // NOTE: This should be omitted from the config and supplied through the
+        //       DB_PASSWORD environment variable in production deployments
+        "password": "redacted...",
+        // Connection pooling properties
+        "connection_pool": {
+            // Minimum connections to the database, I recommend setting this
+            // to zero, especially in serverless environments to allow idling
+            // to spin down resources and reduce extraneous costs
+            "min_size": 0,
+            // Maximum database connections, I recommend setting this to
+            // 5 at most, though realistically 2 * CPU Core Count is a standard
+            // amount
+            "max_size": 5
+        }
+    },
+    // Secret key used for secure hasing, for production use cases put this
+    // into environment variables
+    "secret_key": "this should be randomly generated, unguessable, and secret"
+}

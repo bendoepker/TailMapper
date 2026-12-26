@@ -1,0 +1,62 @@
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[project]
+name = "tailmapper-web"
+version = "0.1.0"
+description = "A simple single-file Python application"
+authors = [
+    {name = "Your Name", email = "you@example.com"}
+]
+requires-python = "==3.14.*"
+dependencies = [
+    # Add third-party packages here, or run 'poetry add <package>'
+    "fastapi[standard]==0.162.*",
+    "asyncpg==0.32.*",
+    "python-dotenv==1.2.*",
+    "commentjson==0.9.*",
+    "python-multipart==0.0.33",
+    "pyjwt==2.15.*",
+    "pwdlib[argon2]==0.4.2",
+]
+
+[tool.fastapi]
+entrypoint = "src.server:app"
+
+[tool.poetry]
+packages = [{ include = "src/*" }]
+
+[tool.ruff]
+line-length = 88
+target-version = "py314"
+
+[tool.ruff.lint]
+# Rules follow CONVENTIONS.md (Python Code Style)
+select = [
+    "N999", # snake_case module (file) names
+    "N802", # snake_case function names
+    "N803", "N806", "N815", "N816", # snake_case variables
+    "N801", # PascalCase types (classes)
+]
+ignore = []
+
+[tool.ruff.lint.flake8-annotations]
+# Unused "_" parameters don't need annotations
+suppress-dummy-args = true
+
+[tool.ruff.format]
+indent-style = "space"
+docstring-code-format = true
+
+[tool.basedpyright]
+include = ["."]
+extraPaths = ["."]
+typeCheckingMode = "standard"
+reportAttributeAccessIssue = false
+reportExplicitAny = true
+reportUnusedImport = true
+reportUnusedVariable = true
+reportMissingImports = false
+reportArgumentType = false
+reportMissingModuleSource = false

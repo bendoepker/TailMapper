@@ -1,0 +1,17 @@
+[package]
+name = "tailmapper-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+iced = "0.14.0"
+tailmapper-core = { version = "0.1.0", path = "../tailmapper-core" }
+tailmapper-ipc = { version = "0.1.0", path = "../tailmapper-ipc" }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }
+
+[[bin]]
+name = "tailmapper"
+path = "src/main.rs"
