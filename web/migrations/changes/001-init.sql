@@ -5,7 +5,7 @@
 CREATE TABLE users (
     id              UUID PRIMARY KEY DEFAULT uuidv7(),
     name            VARCHAR NOT NULL,
-    email           VARCHAR NOT NULL,
+    email           VARCHAR NOT NULL UNIQUE,
     password_hash   VARCHAR NOT NULL
 );
 
@@ -30,3 +30,7 @@ CREATE TABLE user_connections (
     disconnected_at TIMESTAMPTZ,
     PRIMARY KEY (user_id, site_id)
 );
+
+--rollback DROP TABLE user_connections;
+--rollback DROP TABLE sites;
+--rollback DROP TABLE users;

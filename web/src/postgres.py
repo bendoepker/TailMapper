@@ -185,3 +185,5 @@ class PG(_PGExecutor):
         Terminate the connection pool
         """
         await self._pool.close()
+
+pg = PG()

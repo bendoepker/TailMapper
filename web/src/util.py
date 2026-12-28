@@ -1,6 +1,13 @@
 from pydantic import BaseModel
 import commentjson as json
+import jwt
+import logging
+from datetime import timedelta
+from fastapi import HTTPException, Depends
+from fastapi.security import HTTPBearer
+from typing import Annotated
 from os import getenv
+from uuid import UUID
 from functools import reduce
 
 # WARN: This is for development / testing only, production values should
@@ -9,6 +16,8 @@ from dotenv import load_dotenv
 load_dotenv()
 del load_dotenv
 # WARN: END WARNING
+
+logger = logging.getLogger(__name__)
 
 class SingletonMeta(type(BaseModel)):
     """Constructs the class once, then returns that same instance on every call"""
@@ -32,6 +41,7 @@ class Config(BaseModel, metaclass=SingletonMeta):
         connection_pool: ConnectionPoolConfig
     db_connection: DBConnectionConfig
     secret_key: str
+    keep_alive_timeout: timedelta
 
     def __init__(self):
         super().__init__(**load_config())
@@ -104,3 +114,23 @@ def load_config() -> dict:
 
     # construct a dict by overriding values from lowest precedence to highest precedence
     return reduce(deep_merge, [default, user, env])
+
+async def validate_user(token: Annotated[str, Depends(HTTPBearer())]):
+    key = Config().secret_key
+    try:
+        if jwt.decode(token.credentials, key, algorithms=["HS256"]):
+            return
+    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError) as e:
+        logger.error(e)
+        return HTTPException(401)
+
+async def get_user_id(token: Annotated[str, Depends(HTTPBearer())]):
+    key = Config().secret_key
+    try:
+        json = jwt.decode(token.credentials, key, algorithms=["HS256"])
+        return UUID(json['sub'])
+    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError) as e:
+        logger.error(e)
+        raise HTTPException(500)
+
+UserIdDep = Annotated[UUID, Depends(get_user_id)]

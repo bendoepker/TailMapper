@@ -20,6 +20,8 @@ dependencies = [
     "pyjwt==2.15.*",
     "pwdlib[argon2]==0.4.2",
 ]
+[project.scripts]
+cli = "src.cli:main"
 
 [tool.fastapi]
 entrypoint = "src.server:app"

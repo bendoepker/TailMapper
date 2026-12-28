@@ -31,5 +31,8 @@
     },
     // Secret key used for secure hasing, for production use cases put this
     // into environment variables
-    "secret_key": "this should be randomly generated, unguessable, and secret"
+    "secret_key": "this should be randomly generated, unguessable, and secret",
+    // Amount of time to wait for a keep-alive request before closing a connection
+    // ISO 8601 time period or HH:MM:SS
+    "keep_alive_timeout": "PT30S"
 }
