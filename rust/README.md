@@ -29,7 +29,7 @@ tailmapper-service (Windows service, LocalSystem)
 | `tailmapper-net` | TUN adapter (tun-rs/Wintun), OS routes, and the user-space proxy (ipstack) that relays each flow to the overlay address. |
 | `tailmapper-ipc` | The app ↔ service protocol, pipe server and client. |
 | `tailmapper-service` | The privileged Windows service (or a console process for development). |
-| `tailmapper-ui` | The app, built as `tailmapper.exe`. A command-line front end for now; the egui window comes next. |
+| `tailmapper-ui` | The app, built as `tailmapper.exe`. Opens the window (iced + shadcn-iced), or runs a command such as `status` or `connect`. |
 | `tailmapper-site` | Agent for the remote gateway (Raspberry Pi / mini PC). |
 
 ## How a connection works
@@ -54,7 +54,13 @@ Install the service once, from an elevated terminal. Put `wintun.dll` (from http
 .\target\debug\tailmapper-service.exe install
 ```
 
-Then, as a normal user:
+Then, as a normal user, open the app:
+
+```powershell
+.\target\debug\tailmapper.exe
+```
+
+Or use the commands:
 
 ```powershell
 .\target\debug\tailmapper.exe status
@@ -77,6 +83,6 @@ cargo run -p tailmapper-site -- via 7 10.0.0.0/24
 
 - Confirm that tailscaled answers LocalAPI calls from the service running as LocalSystem
 - ICMP (ping) through the tunnel
-- Live updates (`watch-ipn-bus`) pushed to the app instead of polling
-- The egui app window
+- Live updates (`watch-ipn-bus`) pushed to the app; the window polls the service every 3 seconds
+- Confirm that Tailscale still lists an offline gateway's routes. Sites are built from `PrimaryRoutes`, so without them an offline site drops out of the list
 - Site agent: LAN detection, NETMAP mode, GPIO key switch, connection log

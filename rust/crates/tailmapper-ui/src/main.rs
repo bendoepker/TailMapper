@@ -2,106 +2,61 @@
 //! service over the named pipe, so it never needs admin rights and never
 //! talks to the backend directly.
 //!
-//! This is a command-line front end for now; the egui window will use the
-//! same `tailmapper_ipc::Client` calls.
+//! With no arguments it opens the window. With a command (`status`, `sites`,
+//! `connect`, `disconnect`) it runs that and exits.
+//!
+//! How the main screen should look
+//! ┌───────────────────────────────┐
+//! ├───┬───────────────────────────┤
+//! │ S │ Active Connection         │
+//! │ i │ Active Connection         │
+//! │ d ├───────────────────────────┤
+//! │ e │ Inactive Connection       │
+//! │ b │ Inactive Connection       │
+//! │ a │ Inactive Connection       │
+//! │ r │ Inactive Connection       │
+//! └───┴───────────────────────────┘
+//!
 
-use anyhow::{Result, bail};
-use clap::{Parser, Subcommand};
-use tailmapper_core::backend::BackendState;
-use tailmapper_core::{Mapping, SiteId};
-use tailmapper_ipc::{Client, PROTOCOL_VERSION, Request, Response};
+mod cli;
+mod con_man;
+mod service;
+mod sidebar;
+mod ui;
+
+use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "tailmapper", version, about = "Connect to remote machine networks")]
+#[command(name = "tailmapper", version, about = "Connect to remote machine networks. Opens the app when no command is given.")]
 struct Cli {
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<cli::Cmd>,
 }
 
-#[derive(Subcommand)]
-enum Cmd {
-    /// Service and backend state, and which sites are connected.
-    Status,
-    /// List the sites you can reach.
-    Sites,
-    /// Route a site's machine network to this PC.
-    Connect { site: String },
-    /// Stop routing a site's machine network.
-    Disconnect { site: String },
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let mut client = Client::connect(&tailmapper_ipc::default_endpoint()).await?;
-
-    match cli.cmd {
-        Cmd::Status => match client.request(&Request::Status).await? {
-            Response::Status(s) => {
-                if s.protocol != PROTOCOL_VERSION {
-                    bail!("service speaks protocol {}, this app speaks {}; update both", s.protocol, PROTOCOL_VERSION);
-                }
-                println!("Service {} ({} backend)", s.service_version, s.backend);
-                println!("Backend: {}", describe(&s.backend_state));
-                if s.connected.is_empty() {
-                    println!("No sites connected.");
-                } else {
-                    println!("Connected: {}", join(&s.connected));
-                }
-            }
-            other => fail(other)?,
-        },
-        Cmd::Sites => match client.request(&Request::ListSites).await? {
-            Response::Sites { sites } if sites.is_empty() => println!("No sites found."),
-            Response::Sites { sites } => {
-                for site in sites {
-                    let status = if site.online { "online " } else { "offline" };
-                    println!("{status}  {:<14} {}", site.id, site.name);
-                    for r in &site.routes {
-                        let via = match r.mapping {
-                            Mapping::Via6 { site } => format!("4via6 site {site}"),
-                            Mapping::Ipv4Prefix { overlay } if overlay == r.real => "direct".into(),
-                            Mapping::Ipv4Prefix { overlay } => format!("as {overlay}"),
-                        };
-                        println!("           {:<18} {via}", r.real);
-                    }
-                }
-            }
-            other => fail(other)?,
-        },
-        Cmd::Connect { site } => match client.request(&Request::Connect { site: SiteId(site) }).await? {
-            Response::Connected { connected } => println!("Connected: {}", join(&connected)),
-            other => fail(other)?,
-        },
-        Cmd::Disconnect { site } => match client.request(&Request::Disconnect { site: SiteId(site) }).await? {
-            Response::Connected { connected } if connected.is_empty() => println!("No sites connected."),
-            Response::Connected { connected } => println!("Still connected: {}", join(&connected)),
-            other => fail(other)?,
-        },
-    }
-    Ok(())
-}
-
-fn describe(s: &BackendState) -> String {
-    match s {
-        BackendState::Running => "running".into(),
-        BackendState::NeedsLogin { auth_url: Some(url) } => format!("needs login: {url}"),
-        BackendState::NeedsLogin { auth_url: None } => "needs login".into(),
-        BackendState::NeedsApproval => "waiting for an admin to approve this device".into(),
-        BackendState::Stopped => "stopped".into(),
-        BackendState::Starting => "starting".into(),
-        BackendState::Unavailable(why) => format!("unavailable ({why})"),
-        BackendState::Unknown(s) => format!("unknown state {s:?}"),
+fn main() -> anyhow::Result<()> {
+    match Cli::parse().cmd {
+        Some(cmd) => cli::run(cmd),
+        None => {
+            close_own_console();
+            Ok(ui::run()?)
+        }
     }
 }
 
-fn join(ids: &[SiteId]) -> String {
-    ids.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")
-}
-
-fn fail(res: Response) -> Result<()> {
-    match res {
-        Response::Error { message } => bail!("{message}"),
-        other => bail!("unexpected reply from the service: {other:?}"),
+/// This is a console program so the commands work in a terminal. Started from
+/// Explorer, Windows gives it a console of its own, which the window doesn't
+/// need. A terminal the user started it from is left alone.
+#[cfg(windows)]
+fn close_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut pids = [0u32; 2];
+    // SAFETY: the pointer and length describe `pids`; FreeConsole takes nothing.
+    unsafe {
+        if GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) == 1 {
+            FreeConsole();
+        }
     }
 }
+
+#[cfg(not(windows))]
+fn close_own_console() {}

@@ -95,6 +95,7 @@ mod tests {
             id: SiteId(id.into()),
             name: id.into(),
             online: true,
+            last_seen: None,
             gateway_addr: None,
             routes: vec![SiteRoute { real: real.parse().unwrap(), mapping }],
         }

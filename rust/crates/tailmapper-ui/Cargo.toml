@@ -7,11 +7,19 @@ license.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-iced = "0.14.0"
+iced = { version = "0.14.0", features = ["tokio"] }
+jiff = "1.1.1"
+shadcn-iced = "0.3.1"
 tailmapper-core = { version = "0.1.0", path = "../tailmapper-core" }
 tailmapper-ipc = { version = "0.1.0", path = "../tailmapper-ipc" }
-tokio = { version = "1.54.2", features = ["rt", "macros"] }
+tokio = { version = "1.54.2", features = ["rt", "macros", "time"] }
 
 [[bin]]
 name = "tailmapper"
 path = "src/main.rs"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }
+
+[dev-dependencies]
+iced_test = "0.14"

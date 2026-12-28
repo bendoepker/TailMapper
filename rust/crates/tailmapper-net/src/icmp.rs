@@ -17,6 +17,8 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
+use std::ffi::c_void;
+use std::mem::zeroed;
 use tokio::net::UdpSocket;
 
 /// How long to wait for the overlay host to answer one echo request.
@@ -74,6 +76,7 @@ pub async fn relay_echo(inbound: IpStackUnknownTransport, target: IpAddr) {
 }
 
 /// Sends one echo request to `target` and returns the echoed data.
+#[cfg(not(windows))]
 async fn ping(target: IpAddr, seq: u16, data: &[u8]) -> io::Result<Vec<u8>> {
     let (domain, proto, req_type, reply_type) = match target {
         IpAddr::V4(_) => (Domain::IPV4, Protocol::ICMPV4, V4_ECHO_REQUEST, V4_ECHO_REPLY),
@@ -113,6 +116,105 @@ async fn ping(target: IpAddr, seq: u16, data: &[u8]) -> io::Result<Vec<u8>> {
             return Ok(msg[8..].to_vec());
         }
     }
+}
+
+#[cfg(windows)]
+async fn ping(target: IpAddr, seq: u16, data: &[u8]) -> io::Result<Vec<u8>> {
+
+    use windows::Win32::NetworkManagement::IpHelper::{
+        IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, IcmpParseReplies, ICMP_ECHO_REPLY,
+        Icmp6CreateFile, Icmp6SendEcho2, Icmp6ParseReplies, ICMPV6_ECHO_REPLY_LH
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6};
+
+    let _ = match target {
+        IpAddr::V4(ip) => {
+            let payload = data.to_vec();
+            tokio::task::spawn_blocking(move || { unsafe {
+                let Ok(handle) = IcmpCreateFile() else { return; };
+                let dest_ip = ip.to_bits();
+                let reply_size = (size_of::<ICMP_ECHO_REPLY>() + payload.len() + 8) as u32;
+                let mut reply_buf = vec![0u8; reply_size as usize];
+                let ret = IcmpSendEcho2(
+                    handle,
+                    None, None, None,
+                    dest_ip,
+                    payload.as_ptr() as *const c_void,
+                    payload.len() as u16,
+                    None,
+                    reply_buf.as_mut_ptr() as *mut c_void,
+                    reply_size,
+                    1000,
+                );
+
+                if ret > 0 {
+                    let reply = &*(reply_buf.as_ptr() as *const ICMP_ECHO_REPLY);
+                    use windows::Win32::NetworkManagement::IpHelper::{
+                        IP_SUCCESS, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE
+                    };
+                    match reply.Status {
+                        IP_SUCCESS => {
+                            return Ok(
+                                std::slice::from_raw_parts(reply.Data.as_ptr() as *const u8)
+                                .to_vec()
+                            )
+                        }
+                        IP_DEST_HOST_UNREACHABLE | IP_DEST_NET_UNREACHABLE => {
+                            //TODO: Specific error case
+                            return Ok(
+                                //TODO: 
+                            )
+                        }
+                        _ => {
+                            //TODO: General error case
+                        }
+                    }
+                } else {
+                    eprintln!("ICMP failed to send");
+                    return;
+                }
+
+                let _ = IcmpCloseHandle(handle);
+
+            }}).await
+        }
+        IpAddr::V6(ip) => {
+            let payload = data.to_vec();
+            tokio::task::spawn_blocking(move || { unsafe {
+                let Ok(handle) = Icmp6CreateFile() else { return; };
+                let mut src_addr: SOCKADDR_IN6 = zeroed();
+                src_addr.sin6_family = AF_INET6;
+
+                let mut dst_addr: SOCKADDR_IN6 = zeroed();
+                dst_addr.sin6_family = AF_INET6;
+                dst_addr.sin6_addr = IN6_ADDR {
+                    u: IN6_ADDR_0 {
+                        Byte: ip.octets()
+                    },
+                };
+
+                let reply_size = (size_of::<ICMPV6_ECHO_REPLY_LH>() + payload.len() + 8) as u32;
+                let mut reply_buf = vec![0u8; reply_size as usize];
+                let ret = Icmp6SendEcho2(
+                    handle,
+                    None, None, None,
+                    &src_addr,
+                    &dst_addr,
+                    payload.as_ptr() as *const c_void,
+                    payload.len() as u16,
+                    None,
+                    reply_buf.as_mut_ptr() as *mut c_void,
+                    reply_size,
+                    1000,
+                );
+
+                let _ =  IcmpCloseHandle(handle);
+
+            }}).await
+        }
+    };
+
+    Ok(target.to_string().into_bytes())
 }
 
 /// RFC 1071 internet checksum.

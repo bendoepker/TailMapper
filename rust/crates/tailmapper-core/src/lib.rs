@@ -47,6 +47,10 @@ pub struct Site {
     /// Human-friendly name (gateway host name until site naming exists).
     pub name: String,
     pub online: bool,
+    /// When an offline site was last reachable. `None` while online, or if
+    /// the backend doesn't know.
+    #[serde(default)]
+    pub last_seen: Option<jiff::Timestamp>,
     /// The gateway's own overlay address, if the backend has one.
     pub gateway_addr: Option<IpAddr>,
     pub routes: Vec<SiteRoute>,
