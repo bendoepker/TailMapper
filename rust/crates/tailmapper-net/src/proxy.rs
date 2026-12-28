@@ -42,7 +42,7 @@ pub async fn run_proxy(io: PacketIo, mtu: u16, table: SharedTable) -> Result<(),
                 // so `ping 10.0.0.1` works through the tunnel.
                 tracing::debug!("unhandled protocol {:?} to {}", u.ip_protocol(), u.dst_addr());
                 if let Some(target) = resolve_ip(&table, u.dst_addr()) {
-                    tokio::spawn(relay_unkown(u, target));
+                    tokio::spawn(relay_unknown(u, target));
                 }
             }
             IpStackStream::UnknownNetwork(pkt) => {
@@ -113,12 +113,13 @@ async fn relay_udp(mut inbound: IpStackUdpStream, target: SocketAddr) {
     }
 }
 
-async fn relay_unkown(mut inbound: IpStackUnknownTransport, target: IpAddr) {
+async fn relay_unknown(inbound: IpStackUnknownTransport, target: IpAddr) {
     match inbound.ip_protocol() {
-        IpNumber::ICMP => {
-        }
-        IpNumber::IPV6_ICMP => {
-        }
-        _ => return
+        IpNumber::ICMP | IpNumber::IPV6_ICMP => crate::icmp::relay_echo(inbound, target).await,
+        _ => {}
     }
+}
+
+#[cfg(unix)]
+mod icmp {
 }

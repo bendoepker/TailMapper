@@ -7,6 +7,7 @@
 //! No IP forwarding, no packet rewriting, no kernel driver of our own.
 
 mod device;
+mod icmp;
 mod proxy;
 mod routes;
 

@@ -3332,6 +3332,7 @@ dependencies = [
  "ipnet",
  "ipstack",
  "route_manager",
+ "socket2",
  "tailmapper-core",
  "thiserror 2.0.21",
  "tokio",
