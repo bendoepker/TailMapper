@@ -64,6 +64,10 @@ pub async fn relay_echo(inbound: IpStackUnknownTransport, target: IpAddr) {
 
     let p = inbound.payload();
 
+    // Drop any ICMP messages that aren't ping
+    let want = if inbound.ip_protocol() == IpNumber::IPV6_ICMP { V6_ECHO_REQUEST } else { V4_ECHO_REQUEST };
+    if p.len() < 8 || p[0] != want || p[1] != 0 { return };
+
     let ident = u16::from_be_bytes([p[4], p[5]]);
     let seq = u16::from_be_bytes([p[6], p[7]]);
     let data = p[8..].to_vec();
@@ -128,6 +132,14 @@ pub async fn relay_echo(inbound: IpStackUnknownTransport, target: IpAddr) {
 
 #[cfg(windows)]
 async fn ping(target: IpAddr, data: &[u8]) -> ICMPResponse {
+    let data = data.to_vec();
+    tokio::task::spawn_blocking(move || ping_blocking(target, &data))
+        .await
+        .unwrap_or(ICMPResponse::Unknown)
+}
+
+#[cfg(windows)]
+fn ping_blocking(target: IpAddr, data: &[u8]) -> ICMPResponse {
 
     use windows::Win32::NetworkManagement::IpHelper::{
         IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, ICMP_ECHO_REPLY,
@@ -147,7 +159,7 @@ async fn ping(target: IpAddr, data: &[u8]) -> ICMPResponse {
                 let res = IcmpSendEcho2(
                     handle,
                     None, None, None,
-                    u32::from(ip),
+                    u32::from_ne_bytes(ip.octets()),
                     data.as_ptr() as *const c_void,
                     data.len() as u16,
                     None,
