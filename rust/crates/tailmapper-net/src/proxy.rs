@@ -116,10 +116,6 @@ async fn relay_udp(mut inbound: IpStackUdpStream, target: SocketAddr) {
 async fn relay_unknown(inbound: IpStackUnknownTransport, target: IpAddr) {
     match inbound.ip_protocol() {
         IpNumber::ICMP | IpNumber::IPV6_ICMP => crate::icmp::relay_echo(inbound, target).await,
-        _ => {}
+        _ => {} // Only ICMP is handled, other unknown packets are simply dropped
     }
-}
-
-#[cfg(unix)]
-mod icmp {
 }

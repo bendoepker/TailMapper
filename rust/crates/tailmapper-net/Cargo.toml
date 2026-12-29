@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+etherparse = "=0.21.2"
 ipnet = "2.12.3"
 ipstack = "1.1.1"
 route_manager = "0.2.18"

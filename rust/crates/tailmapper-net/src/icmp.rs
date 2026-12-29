@@ -13,66 +13,328 @@
 //! reply message types are picked per family.
 
 use ipstack::{IpNumber, IpStackUnknownTransport};
-use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::time::Duration;
 use std::ffi::c_void;
+use std::time::Duration;
 use std::mem::zeroed;
+
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 
 /// How long to wait for the overlay host to answer one echo request.
-const ECHO_TIMEOUT: Duration = Duration::from_secs(3);
 
 const V4_ECHO_REQUEST: u8 = 8;
 const V4_ECHO_REPLY: u8 = 0;
 const V6_ECHO_REQUEST: u8 = 128;
 const V6_ECHO_REPLY: u8 = 129;
 
-/// Answers one ICMP/ICMPv6 echo request by pinging `target`. Anything that
-/// is not an echo request (unreachables, NDP, MLD, ...) is dropped.
+#[cfg(windows)]
+const ECHO_TIMEOUT: Duration = Duration::from_secs(4);
+
+#[cfg(not(windows))]
+const ECHO_TIMEOUT: Duration = Duration::from_secs(10);
+
+enum ICMPResponse {
+    Success {
+        data: Vec<u8>
+    },
+    DestNetUnreachable,
+    DestHostUnreachable,
+    DestPortUnreachable,
+    DestProhibited,
+    PacketTooBig,
+    Timeout,
+    NoMem,
+    InvalidAddress,
+    TTLExpired,
+    GeneralFailure,
+    Unknown,
+}
+
+/*
+ * BUG: tracert will always succeed and show a single hop,
+ *      we would need to go down to the ip packet level and
+ *      ditch IpStack and IcmpSendEcho2 to make this happen
+ */
 pub async fn relay_echo(inbound: IpStackUnknownTransport, target: IpAddr) {
-    let v6_in = match inbound.ip_protocol() {
-        IpNumber::ICMP => false,
-        IpNumber::IPV6_ICMP => true,
-        _ => return,
-    };
+    if ![IpNumber::ICMP, IpNumber::IPV6_ICMP].contains(&inbound.ip_protocol()) {
+        return; // This is confirming what is mandated by contract
+    }
+
     let p = inbound.payload();
-    let request_type = if v6_in { V6_ECHO_REQUEST } else { V4_ECHO_REQUEST };
-    if p.len() < 8 || p[0] != request_type || p[1] != 0 {
-        return;
-    }
-    let (ident, seq, data) = ([p[4], p[5]], u16::from_be_bytes([p[6], p[7]]), &p[8..]);
 
-    let reply_data = match tokio::time::timeout(ECHO_TIMEOUT, ping(target, seq, data)).await {
-        Ok(Ok(d)) => d,
-        Ok(Err(e)) => return tracing::debug!("ICMP echo to {target}: {e}"),
-        Err(_) => return tracing::trace!("ICMP echo to {target} seq {seq}: timed out"),
-    };
+    let ident = u16::from_be_bytes([p[4], p[5]]);
+    let seq = u16::from_be_bytes([p[6], p[7]]);
+    let data = p[8..].to_vec();
+    let dst = inbound.dst_addr();
 
-    let mut reply = Vec::with_capacity(8 + reply_data.len());
-    reply.push(if v6_in { V6_ECHO_REPLY } else { V4_ECHO_REPLY });
-    reply.extend_from_slice(&[0, 0, 0]); // code 0, checksum placeholder
-    reply.extend_from_slice(&ident); // the kernel rewrote ours; restore the sender's
-    reply.extend_from_slice(&seq.to_be_bytes());
-    reply.extend_from_slice(&reply_data);
-    let ck = match (inbound.dst_addr(), inbound.src_addr()) {
-        // The reply goes from the pinged address back to the sender.
-        (IpAddr::V6(src), IpAddr::V6(dst)) => {
-            let mut pseudo = Vec::with_capacity(40 + reply.len());
-            pseudo.extend_from_slice(&src.octets());
-            pseudo.extend_from_slice(&dst.octets());
-            pseudo.extend_from_slice(&(reply.len() as u32).to_be_bytes());
-            pseudo.extend_from_slice(&[0, 0, 0, 58]);
-            pseudo.extend_from_slice(&reply);
-            checksum(&pseudo)
+    let res = ping(target, &data).await;
+    let v6 = inbound.ip_protocol() == IpNumber::IPV6_ICMP;
+
+    let error_func = |typ, code| {
+        if let Some(msg) = make_icmp_error_resp(&inbound, typ, code) {
+            if let Err(e) = inbound.send(msg) {
+                tracing::debug!("Failed to send ICMP error reply: {e}");
+            }
         }
-        _ => checksum(&reply),
     };
-    reply[2..4].copy_from_slice(&ck.to_be_bytes());
-    if let Err(e) = inbound.send(reply) {
-        tracing::debug!("ICMP reply to {}: {e}", inbound.src_addr());
+
+    match res {
+        ICMPResponse::Success { data } => {
+            if let Some(msg) = make_icmp_success_resp(&inbound, seq, ident, &data) {
+                if let Err(e) = inbound.send(msg) {
+                    tracing::debug!("Failed to send successful ICMP reply: {e}");
+                }
+            }
+        }
+        ICMPResponse::DestHostUnreachable => {
+            let (typ, code) = if v6 {(1,3)} else {(3, 1)};
+            error_func(typ, code);
+        }
+        ICMPResponse::DestPortUnreachable => {
+            let (typ, code) = if v6 {(1,4)} else {(3, 3)};
+            error_func(typ, code);
+        }
+        ICMPResponse::DestProhibited => {
+            let (typ, code) = if v6 {(1,1)} else {(3, 9)};
+            error_func(typ, code);
+        }
+        ICMPResponse::DestNetUnreachable => {
+            let (typ, code) = if v6 {(1,0)} else {(3, 0)};
+            error_func(typ, code);
+        }
+        ICMPResponse::InvalidAddress => {
+            tracing::debug!("Invalid address [{dst}] sent to ping(), this shouldn't be possible...")
+        }
+        ICMPResponse::PacketTooBig => {
+            let (typ, code) = if v6 {(2, 0)} else {(3, 4)};
+            error_func(typ, code);
+        }
+        ICMPResponse::GeneralFailure => {
+            tracing::debug!("General failure sending icmp echo message to destination: {dst}")
+        }
+        ICMPResponse::TTLExpired => {
+            let (typ, code): (u8, u8) = if v6 {(3, 0)} else {(11, 0)};
+            if let Some(msg) = make_icmp_error_resp(&inbound, typ, code) {
+                if let Err(e) = inbound.send(msg) {
+                    tracing::debug!("TTL Expired on ICMP message for destination: {e}");
+                }
+            }
+        }
+        ICMPResponse::NoMem | ICMPResponse::Timeout | ICMPResponse::Unknown => return,
     }
+}
+
+#[cfg(windows)]
+async fn ping(target: IpAddr, data: &[u8]) -> ICMPResponse {
+
+    use windows::Win32::NetworkManagement::IpHelper::{
+        IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, ICMP_ECHO_REPLY,
+        Icmp6CreateFile, Icmp6SendEcho2, ICMPV6_ECHO_REPLY_LH,
+        IP_SUCCESS, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE, IP_TTL_EXPIRED_TRANSIT,
+        IP_DEST_PROHIBITED, IP_DEST_PORT_UNREACHABLE, IP_PACKET_TOO_BIG, IP_HOP_LIMIT_EXCEEDED,
+        IP_DEST_UNREACHABLE, IP_TIME_EXCEEDED, IP_GENERAL_FAILURE,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6};
+    use windows::Win32::System::IO::IO_STATUS_BLOCK;
+
+    unsafe {
+        match target {
+            IpAddr::V4(ip) => {
+                let Ok(handle) = IcmpCreateFile() else { return ICMPResponse::Unknown };
+                let reply_buf = vec![0u8; size_of::<ICMP_ECHO_REPLY>() + data.len() + 8];
+                let res = IcmpSendEcho2(
+                    handle,
+                    None, None, None,
+                    u32::from(ip),
+                    data.as_ptr() as *const c_void,
+                    data.len() as u16,
+                    None,
+                    reply_buf.as_ptr() as *mut c_void,
+                    reply_buf.len() as u32,
+                    ECHO_TIMEOUT.as_millis() as u32,
+                );
+                let err = io::Error::last_os_error();
+                let _ = IcmpCloseHandle(handle);
+
+                if res == 0 {
+                    let e = err.raw_os_error().unwrap_or(0);
+                    match e {
+                        11010 => return ICMPResponse::Timeout,
+                        1214 => return ICMPResponse::InvalidAddress,
+                        87 => return ICMPResponse::NoMem,
+                        _ => return ICMPResponse::Unknown,
+                    }
+                }
+
+                let reply = std::ptr::read_unaligned(reply_buf.as_ptr() as *const ICMP_ECHO_REPLY);
+                if reply.Status != IP_SUCCESS {
+                    match reply.Status {
+                        IP_DEST_NET_UNREACHABLE => return ICMPResponse::DestNetUnreachable,
+                        IP_DEST_HOST_UNREACHABLE => return ICMPResponse::DestHostUnreachable,
+                        IP_TTL_EXPIRED_TRANSIT => return ICMPResponse::TTLExpired,
+                        _ => return ICMPResponse::Unknown
+                    }
+                }
+
+                return ICMPResponse::Success { data: std::slice::from_raw_parts(reply.Data as *const u8, reply.DataSize as usize).to_vec() }
+            }
+            IpAddr::V6(ip) => {
+                let Ok(handle) = Icmp6CreateFile() else { return ICMPResponse::Unknown };
+                let reply_buf = vec![0u8; size_of::<ICMPV6_ECHO_REPLY_LH>()
+                                          + data.len()
+                                          + 8
+                                          + size_of::<IO_STATUS_BLOCK>()];
+                let mut src_addr: SOCKADDR_IN6 = { zeroed() };
+                let mut dst_addr: SOCKADDR_IN6 = { zeroed() };
+                src_addr.sin6_family = AF_INET6;
+                src_addr.sin6_port = 0;
+                src_addr.sin6_flowinfo = 0;
+                src_addr.sin6_addr = IN6_ADDR { u: { IN6_ADDR_0 { Byte: [0u8; 16] } } };
+
+                dst_addr.sin6_family = AF_INET6;
+                dst_addr.sin6_port = 0;
+                dst_addr.sin6_flowinfo = 0;
+                dst_addr.sin6_addr = IN6_ADDR { u: { IN6_ADDR_0 { Byte: ip.octets() } } };
+
+                let res = Icmp6SendEcho2(
+                    handle,
+                    None, None, None,
+                    &mut src_addr,
+                    &dst_addr,
+                    data.as_ptr() as *const c_void,
+                    data.len() as u16,
+                    None,
+                    reply_buf.as_ptr() as *mut c_void,
+                    reply_buf.len() as u32,
+                    ECHO_TIMEOUT.as_millis() as u32,
+                );
+                let err = io::Error::last_os_error();
+                let _ = IcmpCloseHandle(handle);
+
+                if res == 0 {
+                    let e = err.raw_os_error().unwrap_or(0);
+                    match e {
+                        11010 => return ICMPResponse::Timeout,
+                        1231 => return ICMPResponse::DestNetUnreachable,
+                        1214 => return ICMPResponse::InvalidAddress,
+                        87 => return ICMPResponse::NoMem,
+                        _ => return ICMPResponse::Unknown
+                    }
+                }
+
+                let reply = std::ptr::read_unaligned(reply_buf.as_ptr() as *const ICMPV6_ECHO_REPLY_LH);
+                if reply.Status != IP_SUCCESS {
+                    match reply.Status {
+                        IP_DEST_NET_UNREACHABLE => return ICMPResponse::DestNetUnreachable,
+                        IP_DEST_HOST_UNREACHABLE => return ICMPResponse::DestHostUnreachable,
+                        IP_DEST_PROHIBITED => return ICMPResponse::DestProhibited,
+                        IP_DEST_PORT_UNREACHABLE => return ICMPResponse::DestPortUnreachable,
+                        IP_PACKET_TOO_BIG => return ICMPResponse::PacketTooBig,
+                        IP_HOP_LIMIT_EXCEEDED => return ICMPResponse::TTLExpired,
+                        IP_DEST_UNREACHABLE | IP_TIME_EXCEEDED | IP_GENERAL_FAILURE => {
+                            return ICMPResponse::GeneralFailure
+                        }
+                        _ => return ICMPResponse::Unknown
+                    }
+                }
+
+                let start = size_of::<ICMPV6_ECHO_REPLY_LH>();
+                return ICMPResponse::Success { data: reply_buf[start..start + data.len()].to_vec() }
+            }
+        }
+    }
+}
+
+fn make_icmp_success_resp(inbound: &IpStackUnknownTransport, seq: u16, ident: u16, data: &[u8]) -> Option<Vec<u8>> {
+    let mut msg = vec![0u8; 8];
+    match (inbound.src_addr(), inbound.dst_addr()) {
+        (IpAddr::V4(_), IpAddr::V4(_)) => {
+            msg[4..6].copy_from_slice(&ident.to_be_bytes());
+            msg[6..8].copy_from_slice(&seq.to_be_bytes());
+            msg.extend_from_slice(data);
+            let ck = checksum(&msg);
+            msg[2..4].copy_from_slice(&ck.to_be_bytes());
+        }
+        (IpAddr::V6(src), IpAddr::V6(dst)) => {
+            msg[0] = 129;
+            msg[4..6].copy_from_slice(&ident.to_be_bytes());
+            msg[6..8].copy_from_slice(&seq.to_be_bytes());
+            msg.extend_from_slice(data);
+
+            // pseudo header for checksum
+            let mut pseudo = Vec::with_capacity(40 + msg.len());
+            pseudo.extend_from_slice(&dst.octets());
+            pseudo.extend_from_slice(&src.octets());
+            pseudo.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+            pseudo.extend_from_slice(&[0, 0, 0, 58]); //per specification, 24 bits 0 then 58 for icmpv6
+            pseudo.extend_from_slice(&msg);
+            let ck = checksum(&pseudo);
+            msg[2..4].copy_from_slice(&ck.to_be_bytes());
+        }
+        _ => { return None }
+    }
+    return Some(msg)
+}
+
+fn make_icmp_error_resp(inbound: &IpStackUnknownTransport, typ: u8, code: u8) -> Option<Vec<u8>> {
+    let payload = inbound.payload();
+
+    /* reserved space for the icmp header */
+    let mut msg = vec![typ, code, 0, 0, 0, 0, 0, 0];
+
+    match (inbound.src_addr(), inbound.dst_addr()) {
+        (IpAddr::V4(src), IpAddr::V4(dst)) => {
+            let mut ip = [0u8; 20];
+            ip[0] = 0x45; //ipv4 20 byte header always starts with this
+            ip[2..4].copy_from_slice(&((20 + payload.len()) as u16).to_be_bytes()); //embedded ip packet size
+            ip[8] = 128; //TTL
+            ip[9] = 1;   //Protocol (ICMP)
+            ip[12..16].copy_from_slice(&src.octets()); //src ip
+            ip[16..20].copy_from_slice(&dst.octets()); //dst ip
+            let ck = checksum(&ip); //embedded ipv4 checksum
+            ip[10..12].copy_from_slice(&ck.to_be_bytes());
+
+            msg.extend_from_slice(&ip);
+            msg.extend_from_slice(&payload[..payload.len().min(528)]);
+            let ck = checksum(&msg);
+            msg[2..4].copy_from_slice(&ck.to_be_bytes());
+        }
+        (IpAddr::V6(src), IpAddr::V6(dst)) => {
+            // ipv6
+            msg.extend_from_slice(&[0x60, 0, 0, 0]); //version, priority, flow
+            msg.extend_from_slice(&(payload.len() as u16).to_be_bytes()); //embedded payload len
+            msg.extend_from_slice(&[58, 128]); //icmp=58 ttl=128
+            msg.extend_from_slice(&src.octets());
+            msg.extend_from_slice(&dst.octets());
+            msg.extend_from_slice(&payload[..payload.len().min(1192)]);
+
+            // ipv6 pseudo header
+            let mut pseudo = Vec::with_capacity(40 + msg.len());
+            pseudo.extend_from_slice(&dst.octets());
+            pseudo.extend_from_slice(&src.octets());
+            pseudo.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+            pseudo.extend_from_slice(&[0, 0, 0, 58]); //per specification, 24 bits 0 then 58 for icmpv6
+            pseudo.extend_from_slice(&msg);
+            let ck = checksum(&pseudo);
+            msg[2..4].copy_from_slice(&ck.to_be_bytes());
+        }
+        _ => return None
+    }
+    return Some(msg)
+}
+
+/// RFC 1071 internet checksum.
+fn checksum(data: &[u8]) -> u16 {
+    let mut sum: u32 = data
+        .chunks(2)
+        .map(|c| u32::from(u16::from_be_bytes([c[0], c.get(1).copied().unwrap_or(0)])))
+        .sum();
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
 }
 
 /// Sends one echo request to `target` and returns the echoed data.
@@ -118,145 +380,3 @@ async fn ping(target: IpAddr, seq: u16, data: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
-#[cfg(windows)]
-async fn ping(target: IpAddr, seq: u16, data: &[u8]) -> io::Result<Vec<u8>> {
-
-    use windows::Win32::NetworkManagement::IpHelper::{
-        IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, IcmpParseReplies, ICMP_ECHO_REPLY,
-        Icmp6CreateFile, Icmp6SendEcho2, Icmp6ParseReplies, ICMPV6_ECHO_REPLY_LH
-    };
-    use windows::Win32::Networking::WinSock::{AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6};
-
-    let _ = match target {
-        IpAddr::V4(ip) => {
-            let payload = data.to_vec();
-            tokio::task::spawn_blocking(move || { unsafe {
-                let Ok(handle) = IcmpCreateFile() else { return; };
-                let dest_ip = ip.to_bits();
-                let reply_size = (size_of::<ICMP_ECHO_REPLY>() + payload.len() + 8) as u32;
-                let mut reply_buf = vec![0u8; reply_size as usize];
-                let ret = IcmpSendEcho2(
-                    handle,
-                    None, None, None,
-                    dest_ip,
-                    payload.as_ptr() as *const c_void,
-                    payload.len() as u16,
-                    None,
-                    reply_buf.as_mut_ptr() as *mut c_void,
-                    reply_size,
-                    1000,
-                );
-
-                if ret > 0 {
-                    let reply = &*(reply_buf.as_ptr() as *const ICMP_ECHO_REPLY);
-                    use windows::Win32::NetworkManagement::IpHelper::{
-                        IP_SUCCESS, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE
-                    };
-                    match reply.Status {
-                        IP_SUCCESS => {
-                            return Ok(
-                                std::slice::from_raw_parts(reply.Data.as_ptr() as *const u8)
-                                .to_vec()
-                            )
-                        }
-                        IP_DEST_HOST_UNREACHABLE | IP_DEST_NET_UNREACHABLE => {
-                            //TODO: Specific error case
-                            return Ok(
-                                //TODO: 
-                            )
-                        }
-                        _ => {
-                            //TODO: General error case
-                        }
-                    }
-                } else {
-                    eprintln!("ICMP failed to send");
-                    return;
-                }
-
-                let _ = IcmpCloseHandle(handle);
-
-            }}).await
-        }
-        IpAddr::V6(ip) => {
-            let payload = data.to_vec();
-            tokio::task::spawn_blocking(move || { unsafe {
-                let Ok(handle) = Icmp6CreateFile() else { return; };
-                let mut src_addr: SOCKADDR_IN6 = zeroed();
-                src_addr.sin6_family = AF_INET6;
-
-                let mut dst_addr: SOCKADDR_IN6 = zeroed();
-                dst_addr.sin6_family = AF_INET6;
-                dst_addr.sin6_addr = IN6_ADDR {
-                    u: IN6_ADDR_0 {
-                        Byte: ip.octets()
-                    },
-                };
-
-                let reply_size = (size_of::<ICMPV6_ECHO_REPLY_LH>() + payload.len() + 8) as u32;
-                let mut reply_buf = vec![0u8; reply_size as usize];
-                let ret = Icmp6SendEcho2(
-                    handle,
-                    None, None, None,
-                    &src_addr,
-                    &dst_addr,
-                    payload.as_ptr() as *const c_void,
-                    payload.len() as u16,
-                    None,
-                    reply_buf.as_mut_ptr() as *mut c_void,
-                    reply_size,
-                    1000,
-                );
-
-                let _ =  IcmpCloseHandle(handle);
-
-            }}).await
-        }
-    };
-
-    Ok(target.to_string().into_bytes())
-}
-
-/// RFC 1071 internet checksum.
-fn checksum(data: &[u8]) -> u16 {
-    let mut sum: u32 = data
-        .chunks(2)
-        .map(|c| u32::from(u16::from_be_bytes([c[0], c.get(1).copied().unwrap_or(0)])))
-        .sum();
-    while sum >> 16 != 0 {
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    !(sum as u16)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn checksum_of_message_with_its_checksum_is_zero() {
-        let mut msg = vec![8, 0, 0, 0, 0x12, 0x34, 0, 1, b'h', b'i', b'!'];
-        let ck = checksum(&msg);
-        msg[2..4].copy_from_slice(&ck.to_be_bytes());
-        assert_eq!(checksum(&msg), 0);
-    }
-
-    #[tokio::test]
-    async fn pings_loopback_v4() {
-        match ping("127.0.0.1".parse().unwrap(), 7, b"tailmapper").await {
-            Ok(d) => assert_eq!(d, b"tailmapper"),
-            // Unprivileged ICMP sockets disabled (ping_group_range).
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
-            Err(e) => panic!("{e}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn pings_loopback_v6() {
-        match ping("::1".parse().unwrap(), 9, b"via6").await {
-            Ok(d) => assert_eq!(d, b"via6"),
-            Err(e) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::AddrNotAvailable) => {}
-            Err(e) => panic!("{e}"),
-        }
-    }
-}
