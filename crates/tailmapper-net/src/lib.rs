@@ -4,6 +4,7 @@
 //! adapter. `ipstack` terminates the TCP/UDP flows in user space, and each
 //! flow is re-opened as a normal OS socket to the overlay address (4via6 or
 //! mapped IPv4), which the OS then sends through the backend's own adapter.
+//! Pings are relayed the same way, by pinging the overlay address.
 //! No IP forwarding, no packet rewriting, no kernel driver of our own.
 
 mod device;

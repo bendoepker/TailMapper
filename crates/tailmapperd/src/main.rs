@@ -3,9 +3,11 @@
 //! It owns the backend connection, the TUN adapter, the routes and the
 //! proxy. The unprivileged app controls it over a named pipe.
 //!
-//!   tailmapper-service install     register + start the Windows service (admin, once)
-//!   tailmapper-service uninstall   stop + remove it (admin)
-//!   tailmapper-service run         run in this console (development)
+//! ```text
+//! tailmapperd install     register + start the Windows service (admin, once)
+//! tailmapperd uninstall   stop + remove it (admin)
+//! tailmapperd run         run in this console (development)
+//! ```
 
 mod daemon;
 #[cfg(windows)]

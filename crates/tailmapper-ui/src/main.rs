@@ -5,7 +5,9 @@
 //! With no arguments it opens the window. With a command (`status`, `sites`,
 //! `connect`, `disconnect`) it runs that and exits.
 //!
-//! How the main screen should look
+//! How the main screen should look:
+//!
+//! ```text
 //! ┌───────────────────────────────┐
 //! ├───┬───────────────────────────┤
 //! │ S │ Active Connection         │
@@ -16,7 +18,9 @@
 //! │ a │ Inactive Connection       │
 //! │ r │ Inactive Connection       │
 //! └───┴───────────────────────────┘
+//! ```
 //!
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
 mod con_man;

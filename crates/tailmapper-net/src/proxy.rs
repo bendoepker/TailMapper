@@ -38,8 +38,7 @@ pub async fn run_proxy(io: PacketIo, mtu: u16, table: SharedTable) -> Result<(),
                 }
             }
             IpStackStream::UnknownTransport(u) => {
-                // TODO: ICMP echo -> Windows ICMP API (IcmpSendEcho2 / Icmp6SendEcho2)
-                // so `ping 10.0.0.1` works through the tunnel.
+                // Only ICMP echo is relayed (see `icmp`); the rest is dropped.
                 tracing::debug!("unhandled protocol {:?} to {}", u.ip_protocol(), u.dst_addr());
                 if let Some(target) = resolve_ip(&table, u.dst_addr()) {
                     tokio::spawn(relay_unknown(u, target));

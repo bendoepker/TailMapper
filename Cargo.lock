@@ -4392,23 +4392,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tailmapper-service"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "tailmapper-backend-tailscale",
- "tailmapper-core",
- "tailmapper-ipc",
- "tailmapper-net",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-service",
-]
-
-[[package]]
 name = "tailmapper-site"
 version = "0.1.0"
 dependencies = [
@@ -4433,6 +4416,23 @@ dependencies = [
  "tokio",
  "windows-sys 0.101.0",
  "winresource",
+]
+
+[[package]]
+name = "tailmapperd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "tailmapper-backend-tailscale",
+ "tailmapper-core",
+ "tailmapper-ipc",
+ "tailmapper-net",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-service",
 ]
 
 [[package]]

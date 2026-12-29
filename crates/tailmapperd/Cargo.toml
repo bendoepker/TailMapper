@@ -1,5 +1,5 @@
 [package]
-name = "tailmapper-service"
+name = "tailmapperd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

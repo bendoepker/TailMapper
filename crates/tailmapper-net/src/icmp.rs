@@ -2,11 +2,14 @@
 //!
 //! `ipstack` hands us ICMP as one-off `IpStackUnknownTransport` packets with
 //! no session state. Each echo request is answered by running a real ping to
-//! the overlay address over an unprivileged datagram ICMP socket
+//! the overlay address, then building the echo reply (or ICMP error)
+//! ourselves. Sending it through `ipstack` swaps the addresses, so the reply
+//! comes from the real address the local device pinged.
+//!
+//! On Windows the ping uses the IP Helper API (`IcmpSendEcho2` and
+//! `Icmp6SendEcho2`). Elsewhere it uses an unprivileged datagram ICMP socket
 //! (`socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)`, gated on Linux by
-//! `net.ipv4.ping_group_range`), then building the echo reply ourselves.
-//! `ipstack::send` swaps the addresses, so the reply comes from the real
-//! address the local device pinged.
+//! `net.ipv4.ping_group_range`).
 //!
 //! The overlay target may be a different address family from the request
 //! (an IPv4 ping to a 4via6 address goes out as ICMPv6), so the outgoing and
@@ -22,16 +25,16 @@ use std::mem::zeroed;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 
-/// How long to wait for the overlay host to answer one echo request.
-
 const V4_ECHO_REQUEST: u8 = 8;
 const V4_ECHO_REPLY: u8 = 0;
 const V6_ECHO_REQUEST: u8 = 128;
 const V6_ECHO_REPLY: u8 = 129;
 
+/// How long to wait for the overlay host to answer one echo request.
 #[cfg(windows)]
 const ECHO_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// How long to wait for the overlay host to answer one echo request.
 #[cfg(not(windows))]
 const ECHO_TIMEOUT: Duration = Duration::from_secs(10);
 

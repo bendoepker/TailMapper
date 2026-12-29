@@ -1,16 +1,17 @@
-//! ConMan (Connection Manager) screen, consists of two tables:
-//!     - active connections
-//!     - inactive connections
+//! ConMan (Connection Manager) screen. It has two tables:
 //!
-//! each table has the following columns:
-//!     - Site ID
-//!     - Site Name
-//!     - Gateway IP
-//!     - Remote Routes
-//!     - Status (Online, Offline)
-//!     - Last Seen At
-//!         - Only applies to status:offline
-//!     - Connect / Disconnect button
+//! - Active connections
+//! - Inactive connections
+//!
+//! Each table has these columns:
+//!
+//! - Site ID
+//! - Site Name
+//! - Gateway IP
+//! - Remote Routes
+//! - Status (Online, Offline)
+//! - Last Seen At (offline sites only)
+//! - Connect / Disconnect button
 
 use crate::ui::{App, Link, Message};
 use iced::widget::{column, container, row, space, text};
