@@ -4330,6 +4330,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tailmapper"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "iced_test",
+ "shadcn-iced",
+ "tailmapper-core",
+ "tailmapper-ipc",
+ "tokio",
+ "winresource",
+]
+
+[[package]]
 name = "tailmapper-backend-tailscale"
 version = "0.1.0"
 dependencies = [
@@ -4346,6 +4359,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "tailmapper-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tailmapper-core",
+ "tailmapper-ipc",
+ "tokio",
 ]
 
 [[package]]
@@ -4399,23 +4423,6 @@ dependencies = [
  "clap",
  "ipnet",
  "tailmapper-core",
-]
-
-[[package]]
-name = "tailmapper-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "iced",
- "iced_test",
- "jiff",
- "shadcn-iced",
- "tailmapper-core",
- "tailmapper-ipc",
- "tokio",
- "windows-sys 0.101.0",
- "winresource",
 ]
 
 [[package]]

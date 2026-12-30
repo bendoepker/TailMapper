@@ -5,6 +5,7 @@
 //! reach those subnets over whatever overlay network is in use.
 
 pub mod backend;
+pub mod display;
 pub mod mapper;
 pub mod via6;
 

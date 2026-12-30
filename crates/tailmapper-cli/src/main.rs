@@ -1,14 +1,21 @@
-//! The command line: `tailmapper status`, `sites`, `connect` and `disconnect`.
-//! Uses the same `tailmapper_ipc::Client` calls as the window.
+//! The command line: `tmcli status`, `sites`, `connect` and `disconnect`.
+//! Runs as a normal user and talks only to the service, like the app does.
 
 use anyhow::{Result, bail};
-use clap::Subcommand;
-use tailmapper_core::backend::BackendState;
+use clap::{Parser, Subcommand};
+use tailmapper_core::display::local_time;
 use tailmapper_core::{Mapping, SiteId};
 use tailmapper_ipc::{Client, PROTOCOL_VERSION, Request, Response};
 
+#[derive(Parser)]
+#[command(name = "tmcli", version, about = "Connect to remote machine networks from the command line")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
 #[derive(Subcommand)]
-pub enum Cmd {
+enum Cmd {
     /// Service and backend state, and which sites are connected.
     Status,
     /// List the sites you can reach.
@@ -20,7 +27,8 @@ pub enum Cmd {
 }
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn run(cmd: Cmd) -> Result<()> {
+async fn main() -> Result<()> {
+    let cmd = Cli::parse().cmd;
     let mut client = Client::connect(&tailmapper_ipc::default_endpoint()).await?;
 
     match cmd {
@@ -30,7 +38,7 @@ pub async fn run(cmd: Cmd) -> Result<()> {
                     bail!("service speaks protocol {}, this app speaks {}; update both", s.protocol, PROTOCOL_VERSION);
                 }
                 println!("Service {} ({} backend)", s.service_version, s.backend);
-                println!("Backend: {}", describe(&s.backend_state));
+                println!("Backend: {}", s.backend_state);
                 if s.connected.is_empty() {
                     println!("No sites connected.");
                 } else {
@@ -45,7 +53,7 @@ pub async fn run(cmd: Cmd) -> Result<()> {
                 for site in sites {
                     let status = if site.online { "online " } else { "offline" };
                     let seen = match site.last_seen {
-                        Some(t) => format!("  (last seen {})", crate::con_man::local_time(t)),
+                        Some(t) => format!("  (last seen {})", local_time(t)),
                         None => String::new(),
                     };
                     println!("{status}  {:<14} {}{seen}", site.id, site.name);
@@ -72,19 +80,6 @@ pub async fn run(cmd: Cmd) -> Result<()> {
         },
     }
     Ok(())
-}
-
-pub fn describe(s: &BackendState) -> String {
-    match s {
-        BackendState::Running => "running".into(),
-        BackendState::NeedsLogin { auth_url: Some(url) } => format!("needs login: {url}"),
-        BackendState::NeedsLogin { auth_url: None } => "needs login".into(),
-        BackendState::NeedsApproval => "waiting for an admin to approve this device".into(),
-        BackendState::Stopped => "stopped".into(),
-        BackendState::Starting => "starting".into(),
-        BackendState::Unavailable(why) => format!("unavailable ({why})"),
-        BackendState::Unknown(s) => format!("unknown state {s:?}"),
-    }
 }
 
 fn join(ids: &[SiteId]) -> String {

@@ -1,7 +1,7 @@
 //! The window: state, messages and the frame around the pages.
 
 use crate::service::{self, Snapshot};
-use crate::{cli, con_man, sidebar};
+use crate::{con_man, sidebar};
 use iced::widget::{column, container, row, space};
 use iced::{Alignment, Element, Length, Task};
 use shadcn_iced::prelude::*;
@@ -216,7 +216,7 @@ impl App {
                         .into(),
                 ),
                 state => {
-                    let detail = format!("The {} backend is {}.", s.backend, cli::describe(state));
+                    let detail = format!("The {} backend is {state}.", s.backend);
                     notices.push(problem("Not connected to the remote network", &detail).into());
                 }
             },
@@ -247,7 +247,7 @@ impl App {
                 .align_y(Alignment::Center)
         };
         let (service, backend) = match &self.link {
-            Link::Up(s) => (s.service_version.clone(), format!("{} ({})", s.backend, cli::describe(&s.backend_state))),
+            Link::Up(s) => (s.service_version.clone(), format!("{} ({})", s.backend, s.backend_state)),
             _ => ("Not available".into(), "Not available".into()),
         };
         column![

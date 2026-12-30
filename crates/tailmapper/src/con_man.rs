@@ -16,13 +16,13 @@
 use crate::ui::{App, Link, Message};
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Length, alignment};
-use jiff::{Timestamp, tz::TimeZone};
 use shadcn_iced::prelude::*;
 use shadcn_iced::scroll_area::scroll_area;
 use shadcn_iced::typography::{h4, muted_text};
 use shadcn_iced::{badge as badges, button as buttons};
-use tailmapper_core::Site;
 use tailmapper_core::backend::BackendState;
+use tailmapper_core::display::local_time;
+use tailmapper_core::Site;
 
 /// The same for both tables, so their columns line up. They share the width
 /// of the window, which keeps the buttons on screen.
@@ -133,26 +133,5 @@ fn last_seen(site: &Site) -> String {
         (true, _) => "—".into(),
         (false, Some(t)) => local_time(t),
         (false, None) => "Unknown".into(),
-    }
-}
-
-/// In this PC's time zone, e.g. `11/19/2026 3:20 PM`.
-pub fn local_time(t: Timestamp) -> String {
-    format_time(t, TimeZone::system())
-}
-
-fn format_time(t: Timestamp, tz: TimeZone) -> String {
-    t.to_zoned_datetime(tz).strftime("%m/%d/%Y %-I:%M %p").to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn time_format() {
-        let t = "2026-11-19T20:20:16.1Z".parse().unwrap();
-        assert_eq!(format_time(t, TimeZone::UTC), "11/19/2026 8:20 PM");
-        assert_eq!(format_time(t, TimeZone::fixed(jiff::tz::offset(-5))), "11/19/2026 3:20 PM");
     }
 }

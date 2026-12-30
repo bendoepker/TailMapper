@@ -12,10 +12,10 @@ Open source remote access to PLC and HMI networks at machine sites. TailMapper c
 
 ## Privilege model
 
-The app runs as a normal user. Only the service has admin rights.
+The app and the command line run as a normal user. Only the service has admin rights.
 
 ```
-tailmapper (app, normal user)
+tailmapper / tmcli (app and command line, normal user)
     │  named pipe \\.\pipe\TailMapper  (JSON, one message per line)
     ▼
 tailmapperd (Windows service, LocalSystem)
@@ -37,7 +37,8 @@ tailmapperd (Windows service, LocalSystem)
 | `tailmapper-net` | TUN adapter (tun-rs/Wintun), OS routes, and the user-space proxy (ipstack) that relays TCP, UDP and ping to the overlay address. |
 | `tailmapper-ipc` | The app ↔ service protocol, pipe server and client. |
 | `tailmapperd` | The privileged Windows service (or a console process for development). |
-| `tailmapper-ui` | The app, built as `tailmapper.exe`. Opens the window (iced + shadcn-iced), or runs a command such as `status` or `connect`. |
+| `tailmapper` | The app (iced + shadcn-iced). Release builds don't open a terminal. |
+| `tailmapper-cli` | The command line, built as `tmcli.exe`: `status`, `sites`, `connect` and `disconnect`. |
 | `tailmapper-site` | Agent for the remote gateway (Raspberry Pi / mini PC). Today it only prints the route to advertise. |
 
 ## How a connection works
@@ -70,13 +71,13 @@ Then, as a normal user, open the app:
 .\target\debug\tailmapper.exe
 ```
 
-Or use the commands:
+Or use the command line:
 
 ```powershell
-.\target\debug\tailmapper.exe status
-.\target\debug\tailmapper.exe sites
-.\target\debug\tailmapper.exe connect via6:7
-.\target\debug\tailmapper.exe disconnect via6:7
+.\target\debug\tmcli.exe status
+.\target\debug\tmcli.exe sites
+.\target\debug\tmcli.exe connect via6:7
+.\target\debug\tmcli.exe disconnect via6:7
 ```
 
 The service logs to `%ProgramData%\TailMapper\service.log`. Remove it with `tailmapperd.exe uninstall` from an elevated terminal.
